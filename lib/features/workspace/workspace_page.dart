@@ -13,6 +13,7 @@ import '../../core/claude/claude_command.dart';
 import '../../core/notifications/agent_notifier.dart';
 import '../../core/ssh/ssh_gateway.dart';
 import '../../core/storage/server_repository.dart';
+import '../../core/theme/app_theme.dart';
 import '../../main.dart';
 import '../servers/server_profile.dart';
 import '../files/file_browser_page.dart';
@@ -54,6 +55,9 @@ class _WorkspacePageState extends State<WorkspacePage>
   late ForegroundServiceController _foregroundService;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   bool _online = true;
+
+  /// Which row the accessory bar shows: terminal keys or quick commands.
+  bool _showCommands = false;
 
   TerminalSession? get _current =>
       _sessions.isEmpty ? null : _sessions[_active];
@@ -112,9 +116,7 @@ class _WorkspacePageState extends State<WorkspacePage>
         );
       }
       if (mounted) {
-        setState(
-          () => _active = activeIndex.clamp(0, _sessions.length - 1),
-        );
+        setState(() => _active = activeIndex.clamp(0, _sessions.length - 1));
         // The loop above persisted "active" as whichever tab opened last;
         // overwrite it now with the index actually restored above, so a
         // second process kill resumes on the right tab too.
@@ -268,6 +270,67 @@ class _WorkspacePageState extends State<WorkspacePage>
     widget.repository.setTerminalFontSize(_fontSize);
   }
 
+  Future<void> _openTextSize() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          void change(double delta) {
+            _changeFontSize(delta);
+            setSheetState(() {});
+          }
+
+          final theme = Theme.of(context);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl,
+                0,
+                AppSpacing.xl,
+                AppSpacing.xl,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Text size', style: theme.textTheme.titleLarge),
+                  const SizedBox(height: AppSpacing.lg),
+                  Row(
+                    children: [
+                      IconButton.filledTonal(
+                        tooltip: 'Smaller text',
+                        icon: const Icon(Icons.remove_rounded),
+                        onPressed:
+                            _fontSize <= ServerRepository.minTerminalFontSize
+                            ? null
+                            : () => change(-1),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '${_fontSize.round()} pt',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.headlineSmall,
+                        ),
+                      ),
+                      IconButton.filledTonal(
+                        tooltip: 'Larger text',
+                        icon: const Icon(Icons.add_rounded),
+                        onPressed:
+                            _fontSize >= ServerRepository.maxTerminalFontSize
+                            ? null
+                            : () => change(1),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _openFiles() {
     final session = _current;
     final start = session?.directory ?? widget.profile.workingDirectory;
@@ -319,7 +382,8 @@ class _WorkspacePageState extends State<WorkspacePage>
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (context) => _SearchSheet(lines: lines, sessionTitle: session.title),
+      builder: (context) =>
+          _SearchSheet(lines: lines, sessionTitle: session.title),
     );
   }
 
@@ -334,6 +398,7 @@ class _WorkspacePageState extends State<WorkspacePage>
           children: [
             for (final mode in ClaudeMode.values)
               ListTile(
+                selected: mode == session.mode,
                 leading: Icon(
                   mode == session.mode
                       ? Icons.radio_button_checked
@@ -357,37 +422,60 @@ class _WorkspacePageState extends State<WorkspacePage>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.profile.name),
+        titleSpacing: 0,
+        title: ListenableBuilder(
+          listenable: Listenable.merge(_sessions),
+          builder: (context, _) => _WorkspaceTitle(
+            server: widget.profile.name,
+            folder: _current?.title,
+          ),
+        ),
         actions: [
           IconButton(
-            tooltip: 'Smaller text',
-            icon: const Icon(Icons.text_decrease),
-            onPressed: _fontSize <= ServerRepository.minTerminalFontSize
-                ? null
-                : () => _changeFontSize(-1),
-          ),
-          IconButton(
-            tooltip: 'Larger text',
-            icon: const Icon(Icons.text_increase),
-            onPressed: _fontSize >= ServerRepository.maxTerminalFontSize
-                ? null
-                : () => _changeFontSize(1),
-          ),
-          IconButton(
-            tooltip: 'Search & copy',
-            icon: const Icon(Icons.search),
-            onPressed: _current == null ? null : _openSearch,
-          ),
-          IconButton(
             tooltip: 'Files',
-            icon: const Icon(Icons.folder_copy_outlined),
+            icon: const Icon(Icons.folder_open_rounded),
             onPressed: _openFiles,
           ),
           IconButton(
             tooltip: 'New session',
-            icon: const Icon(Icons.add),
+            icon: const Icon(Icons.add_rounded),
             onPressed: _newSession,
           ),
+          PopupMenuButton<_WorkspaceAction>(
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (action) => switch (action) {
+              _WorkspaceAction.search => _openSearch(),
+              _WorkspaceAction.textSize => _openTextSize(),
+              _WorkspaceAction.close => _closeSession(_active),
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: _WorkspaceAction.search,
+                enabled: _current != null,
+                child: const ListTile(
+                  leading: Icon(Icons.search_rounded),
+                  title: Text('Search & copy'),
+                ),
+              ),
+              const PopupMenuItem(
+                value: _WorkspaceAction.textSize,
+                child: ListTile(
+                  leading: Icon(Icons.format_size_rounded),
+                  title: Text('Text size'),
+                ),
+              ),
+              PopupMenuItem(
+                value: _WorkspaceAction.close,
+                enabled: _current != null,
+                child: const ListTile(
+                  leading: Icon(Icons.close_rounded),
+                  title: Text('Close session'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: AppSpacing.xs),
         ],
       ),
       body: ListenableBuilder(
@@ -397,13 +485,17 @@ class _WorkspacePageState extends State<WorkspacePage>
           final current = _current;
           return Column(
             children: [
-              _TabStrip(
-                sessions: _sessions,
-                active: _active,
-                onSelect: _selectTab,
-                onClose: _closeSession,
-              ),
-              const Divider(height: 1),
+              // One session needs no tabs: its folder is already in the
+              // title, and "Close session" lives in the menu.
+              if (_sessions.length > 1) ...[
+                _TabStrip(
+                  sessions: _sessions,
+                  active: _active,
+                  onSelect: _selectTab,
+                  onClose: _closeSession,
+                ),
+                const Divider(height: 1),
+              ],
               Expanded(child: _buildTerminal()),
               if (current != null) ...[
                 if (current.promptOptions.isNotEmpty)
@@ -411,12 +503,17 @@ class _WorkspacePageState extends State<WorkspacePage>
                     options: current.promptOptions,
                     onAnswer: current.answerPrompt,
                   ),
-                _QuickCommandsBar(
-                  commands: _quickCommands,
-                  onCommand: _sendQuickCommand,
-                  onEdit: _editQuickCommands,
+                _AccessoryBar(
+                  showCommands: _showCommands,
+                  onToggle: () =>
+                      setState(() => _showCommands = !_showCommands),
+                  keys: _KeyBar(onKey: (sequence) => current.sendKey(sequence)),
+                  commands: _QuickCommandsBar(
+                    commands: _quickCommands,
+                    onCommand: _sendQuickCommand,
+                    onEdit: _editQuickCommands,
+                  ),
                 ),
-                _KeyBar(onKey: (sequence) => current.sendKey(sequence)),
                 _Composer(
                   controller: _compose,
                   mode: current.mode,
@@ -460,6 +557,12 @@ class _WorkspacePageState extends State<WorkspacePage>
             // pointer stream instead, unconditionally: Listener always sees
             // every pointer move regardless of which gesture recognizer
             // ends up "winning" it.
+            //
+            // The terminal itself is display-only (IgnorePointer below):
+            // xterm turns every touch drag into a word selection, which
+            // fought with scrolling. Input goes through the composer, the
+            // key bar and the prompt reply buttons instead.
+            behavior: HitTestBehavior.opaque,
             onPointerMove: (event) {
               if (!session.scrollController.hasClients) return;
               final position = session.scrollController.position;
@@ -470,13 +573,15 @@ class _WorkspacePageState extends State<WorkspacePage>
                 ),
               );
             },
-            child: TerminalView(
-              session.terminal,
-              key: ValueKey(session),
-              autofocus: true,
-              textStyle: TerminalStyle(fontSize: _fontSize),
-              scrollController: session.scrollController,
-              simulateScroll: false,
+            child: IgnorePointer(
+              child: TerminalView(
+                session.terminal,
+                key: ValueKey(session),
+                autofocus: true,
+                textStyle: TerminalStyle(fontSize: _fontSize),
+                scrollController: session.scrollController,
+                simulateScroll: false,
+              ),
             ),
           ),
         ),
@@ -489,6 +594,44 @@ class _WorkspacePageState extends State<WorkspacePage>
               session: session,
               onRestart: () => session.start(continueConversation: true),
             ),
+          ),
+      ],
+    );
+  }
+}
+
+enum _WorkspaceAction { search, textSize, close }
+
+/// Server name with the active session's folder underneath, so a single
+/// session needs no tab strip to say where it is.
+class _WorkspaceTitle extends StatelessWidget {
+  const _WorkspaceTitle({required this.server, required this.folder});
+
+  final String server;
+  final String? folder;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final folder = this.folder;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          folder ?? server,
+          style: theme.textTheme.titleMedium,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (folder != null)
+          Text(
+            server,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
       ],
     );
@@ -515,9 +658,12 @@ class _TabStrip extends StatelessWidget {
       height: 48,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs + 2,
+        ),
         itemCount: sessions.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
         itemBuilder: (context, index) {
           final session = sessions[index];
           final selected = index == active;
@@ -527,6 +673,7 @@ class _TabStrip extends StatelessWidget {
             label: Text(session.title),
             onPressed: () => onSelect(index),
             onDeleted: () => onClose(index),
+            deleteIcon: const Icon(Icons.close_rounded, size: 16),
             deleteIconColor: scheme.onSurfaceVariant,
           );
         },
@@ -545,7 +692,7 @@ class _StatusDot extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = switch (status) {
       SessionStatus.connecting => scheme.tertiary,
-      SessionStatus.running => scheme.primary,
+      SessionStatus.running => AppTheme.live,
       SessionStatus.exited => scheme.outline,
       SessionStatus.failed => scheme.error,
     };
@@ -565,7 +712,8 @@ class _StatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     var (text, canRestart) = switch (session.status) {
       SessionStatus.connecting => ('Connecting…', false),
       SessionStatus.exited => (
@@ -578,27 +726,118 @@ class _StatusBanner extends StatelessWidget {
       ),
       SessionStatus.running => ('', false),
     };
+    var busy = session.status == SessionStatus.connecting;
     if (session.autoReconnecting) {
       text =
           'Connection dropped — reconnecting '
           '(attempt ${session.reconnectAttempt}/$maxAutoReconnectAttempts)…';
       canRestart = true;
+      busy = true;
     }
+    final failed = session.status == SessionStatus.failed && !busy;
     return Material(
-      color: scheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(12),
+      color: failed ? scheme.errorContainer : scheme.surfaceContainerHigh,
+      elevation: 2,
+      shadowColor: Colors.black26,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(AppRadius.lg),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            Expanded(child: Text(text)),
-            if (canRestart)
-              FilledButton.tonal(
-                onPressed: onRestart,
-                child: const Text('Resume'),
-              ),
-          ],
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.sm,
+          AppSpacing.sm,
+          AppSpacing.sm,
         ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(
+            children: [
+              if (busy)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                Icon(
+                  failed ? Icons.wifi_off_rounded : Icons.info_outline_rounded,
+                  size: 20,
+                  color: failed
+                      ? scheme.onErrorContainer
+                      : scheme.onSurfaceVariant,
+                ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Text(
+                  text,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: failed ? scheme.onErrorContainer : null,
+                  ),
+                ),
+              ),
+              if (canRestart) ...[
+                const SizedBox(width: AppSpacing.sm),
+                FilledButton(onPressed: onRestart, child: const Text('Resume')),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One row above the composer that swaps between terminal keys and quick
+/// commands, instead of stacking both and eating the terminal's height.
+class _AccessoryBar extends StatelessWidget {
+  const _AccessoryBar({
+    required this.showCommands,
+    required this.onToggle,
+    required this.keys,
+    required this.commands,
+  });
+
+  final bool showCommands;
+  final VoidCallback onToggle;
+  final Widget keys;
+  final Widget commands;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      height: 52,
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(
+          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+        ),
+      ),
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: AppSpacing.xs),
+            child: IconButton(
+              tooltip: showCommands ? 'Show keys' : 'Show quick commands',
+              isSelected: showCommands,
+              icon: const Icon(Icons.keyboard_alt_outlined),
+              selectedIcon: const Icon(Icons.bolt_rounded),
+              color: scheme.primary,
+              onPressed: onToggle,
+            ),
+          ),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: KeyedSubtree(
+                key: ValueKey(showCommands),
+                child: showCommands ? commands : keys,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -627,25 +866,41 @@ class _KeyBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 44,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        itemCount: _keys.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (context, index) {
-          final (label, sequence) = _keys[index];
-          return OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(44, 36),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.only(right: AppSpacing.md),
+      itemCount: _keys.length,
+      separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.xs + 2),
+      itemBuilder: (context, index) {
+        final (label, sequence) = _keys[index];
+        return Center(
+          child: Material(
+            color: scheme.surfaceContainerHighest,
+            borderRadius: const BorderRadius.all(AppRadius.sm),
+            child: InkWell(
+              borderRadius: const BorderRadius.all(AppRadius.sm),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onKey(sequence);
+              },
+              child: Container(
+                height: 38,
+                constraints: const BoxConstraints(minWidth: 44),
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                alignment: Alignment.center,
+                child: Text(
+                  label,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
             ),
-            onPressed: () => onKey(sequence),
-            child: Text(label),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -660,33 +915,59 @@ class _PromptReplyBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      color: scheme.secondaryContainer,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Row(
-        children: [
-          Icon(
-            Icons.touch_app_outlined,
-            size: 18,
-            color: scheme.onSecondaryContainer,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.sm,
+        AppSpacing.sm,
+        AppSpacing.sm,
+        0,
+      ),
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(AppRadius.lg),
+          side: BorderSide(color: scheme.outline),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.sm,
+            AppSpacing.sm,
+            AppSpacing.sm,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Claude is asking:',
-              style: TextStyle(color: scheme.onSecondaryContainer),
-            ),
-          ),
-          for (final n in options)
-            Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: FilledButton(
-                onPressed: () => onAnswer(n),
-                child: Text('$n'),
+          child: Row(
+            children: [
+              Icon(
+                Icons.question_answer_outlined,
+                size: 20,
+                color: scheme.onSurface,
               ),
-            ),
-        ],
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'Claude needs an answer',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              for (final n in options)
+                Padding(
+                  padding: const EdgeInsets.only(left: AppSpacing.xs + 2),
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(48, 44),
+                      padding: EdgeInsets.zero,
+                    ),
+                    onPressed: () => onAnswer(n),
+                    child: Text('$n'),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -707,28 +988,29 @@ class _QuickCommandsBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        itemCount: commands.length + 1,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (context, index) {
-          if (index == commands.length) {
-            return ActionChip(
+    return ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.only(right: AppSpacing.md),
+      itemCount: commands.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.xs + 2),
+      itemBuilder: (context, index) {
+        if (index == commands.length) {
+          return Center(
+            child: ActionChip(
               avatar: const Icon(Icons.edit_outlined, size: 16),
               label: const Text('Edit'),
               onPressed: onEdit,
-            );
-          }
-          final command = commands[index];
-          return ActionChip(
+            ),
+          );
+        }
+        final command = commands[index];
+        return Center(
+          child: ActionChip(
             label: Text(command),
             onPressed: () => onCommand(command),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -745,8 +1027,7 @@ class _QuickCommandsEditorSheet extends StatefulWidget {
       _QuickCommandsEditorSheetState();
 }
 
-class _QuickCommandsEditorSheetState
-    extends State<_QuickCommandsEditorSheet> {
+class _QuickCommandsEditorSheetState extends State<_QuickCommandsEditorSheet> {
   late final List<String> _commands = [...widget.commands];
   final _input = TextEditingController();
 
@@ -806,7 +1087,6 @@ class _QuickCommandsEditorSheetState
                     decoration: const InputDecoration(
                       hintText: '/my-command',
                       isDense: true,
-                      border: OutlineInputBorder(),
                     ),
                     onSubmitted: (_) => _add(),
                   ),
@@ -900,7 +1180,6 @@ class _SearchSheetState extends State<_SearchSheet> {
                         hintText: 'Search this session',
                         prefixIcon: Icon(Icons.search),
                         isDense: true,
-                        border: OutlineInputBorder(),
                       ),
                     ),
                   ),
@@ -1008,19 +1287,54 @@ class _ComposerState extends State<_Composer> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.sm,
+          AppSpacing.xs,
+          AppSpacing.sm,
+          AppSpacing.sm,
+        ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            ActionChip(
-              label: Text(widget.mode.label),
-              avatar: const Icon(Icons.tune, size: 18),
-              onPressed: widget.onModeTap,
+            Tooltip(
+              message: 'Permission mode',
+              child: Material(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: const BorderRadius.all(AppRadius.lg),
+                child: InkWell(
+                  borderRadius: const BorderRadius.all(AppRadius.lg),
+                  onTap: widget.onModeTap,
+                  child: Container(
+                    height: 48,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                    ),
+                    alignment: Alignment.center,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.tune_rounded,
+                          size: 18,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: AppSpacing.xs + 2),
+                        Text(
+                          widget.mode.label,
+                          style: theme.textTheme.labelLarge,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: AppSpacing.sm),
             Expanded(
               child: TextField(
                 controller: widget.controller,
@@ -1028,26 +1342,42 @@ class _ComposerState extends State<_Composer> {
                 enabled: widget.enabled,
                 minLines: 1,
                 maxLines: 5,
+                textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
                   hintText: widget.enabled
                       ? 'Message Claude'
                       : 'Session not connected…',
-                  isDense: true,
                   border: const OutlineInputBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(20)),
+                    borderRadius: BorderRadius.all(AppRadius.lg),
+                    borderSide: BorderSide.none,
+                  ),
+                  enabledBorder: const OutlineInputBorder(
+                    borderRadius: BorderRadius.all(AppRadius.lg),
+                    borderSide: BorderSide.none,
+                  ),
+                  disabledBorder: const OutlineInputBorder(
+                    borderRadius: BorderRadius.all(AppRadius.lg),
+                    borderSide: BorderSide.none,
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: const BorderRadius.all(AppRadius.lg),
+                    borderSide: BorderSide(color: scheme.primary, width: 1.5),
                   ),
                   contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
+                    horizontal: AppSpacing.lg,
+                    vertical: 14,
                   ),
                 ),
               ),
             ),
-            const SizedBox(width: 6),
-            IconButton.filled(
-              tooltip: 'Send',
-              icon: const Icon(Icons.arrow_upward_rounded),
-              onPressed: widget.enabled ? widget.onSend : null,
+            const SizedBox(width: AppSpacing.sm),
+            SizedBox.square(
+              dimension: 48,
+              child: IconButton.filled(
+                tooltip: 'Send',
+                icon: const Icon(Icons.arrow_upward_rounded),
+                onPressed: widget.enabled ? widget.onSend : null,
+              ),
             ),
           ],
         ),

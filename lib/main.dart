@@ -11,6 +11,7 @@ import 'core/shortcuts/launcher_shortcuts.dart';
 import 'core/ssh/ssh_gateway.dart';
 import 'core/storage/known_hosts_preferences.dart';
 import 'core/storage/server_repository.dart';
+import 'core/theme/app_theme.dart';
 import 'features/lock/lock_gate.dart';
 import 'features/servers/server_profile.dart';
 import 'features/servers/servers_page.dart';
@@ -63,9 +64,7 @@ Future<void> _main() async {
     );
   }
 
-  shortcuts.initialize(
-    (last) => openWorkspace(last.serverId, last.directory),
-  );
+  shortcuts.initialize((last) => openWorkspace(last.serverId, last.directory));
 
   runApp(
     AppServices(
@@ -129,17 +128,8 @@ class PhoneSshApp extends StatelessWidget {
       navigatorKey: navigatorKey,
       title: 'Claude SSH',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFD97757)),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFD97757),
-          brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
       home: Builder(
         builder: (context) => LockGate(
           repository: AppServices.of(context).repository,
