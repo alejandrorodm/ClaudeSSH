@@ -20,6 +20,12 @@ if [[ -n "${BUILD_NUMBER:-}" ]]; then
   BUILD_ARGS+=(--build-number="$BUILD_NUMBER")
 fi
 
+# Stamps the commit into the app so its Updates screen can tell whether the
+# rolling main build on GitHub is the one already installed. CI checks out
+# the pushed commit, so HEAD is the commit the release is named after.
+GIT_SHA="${GIT_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}"
+BUILD_ARGS+=(--dart-define="GIT_SHA=$GIT_SHA")
+
 flutter build apk --release "${BUILD_ARGS[@]}"
 
 OUT_DIR="build/app/outputs/flutter-apk"

@@ -80,6 +80,12 @@ Grab the latest APK from **[Releases](https://github.com/alejandrorodm/ClaudeSSH
 or tap the badge at the top of this page. It's a direct download — open it
 on your phone, allow installing from unknown sources if asked, and install.
 
+Once installed, **Settings → Updates** shows the build you're running next
+to the newest APKs on GitHub — the rolling `latest-build` that CI makes from
+every push to `main`, and the latest versioned release — and downloads
+either one. Builds made with `tool/build_release.sh` carry their commit, so
+the app can tell whether the `main` build is the one already installed.
+
 > The APK is signed with Flutter's default debug-style key, which is fine
 > for installing on your own device but is **not** a Play Store release
 > build.

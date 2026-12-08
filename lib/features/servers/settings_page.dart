@@ -3,6 +3,9 @@ import 'package:local_auth/local_auth.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/storage/server_repository.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/updates/release_feed.dart';
+import '../updates/updates_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.repository});
@@ -28,7 +31,14 @@ class _SettingsPageState extends State<SettingsPage> {
     });
     PackageInfo.fromPlatform().then((info) {
       if (mounted) {
-        setState(() => _version = '${info.version} (${info.buildNumber})');
+        final commit = InstalledBuild.stampedCommit;
+        setState(
+          () => _version = [
+            '${info.version} (${info.buildNumber})',
+            if (commit.isNotEmpty)
+              commit.substring(0, commit.length.clamp(0, 7)),
+          ].join(' · '),
+        );
       }
     });
   }
@@ -71,23 +81,85 @@ class _SettingsPageState extends State<SettingsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg,
+          AppSpacing.sm,
+          AppSpacing.lg,
+          AppSpacing.xl,
+        ),
         children: [
-          SwitchListTile(
-            title: const Text('Require unlock on launch'),
-            subtitle: Text(
-              supported == false
-                  ? 'Not available: set up a screen lock on this device first'
-                  : 'Biometrics or your device PIN/pattern, asked once on cold start',
+          const _GroupLabel('Security'),
+          Card(
+            child: SwitchListTile(
+              secondary: const Icon(Icons.fingerprint_rounded),
+              title: const Text('Require unlock on launch'),
+              subtitle: Text(
+                supported == false
+                    ? 'Not available: set up a screen lock on this device first'
+                    : 'Biometrics or your device PIN/pattern, asked once on cold start',
+              ),
+              value: _enabled,
+              onChanged: (supported == false || _busy) ? null : _toggle,
             ),
-            value: _enabled,
-            onChanged: (supported == false || _busy) ? null : _toggle,
           ),
-          const Divider(),
-          ListTile(
-            title: const Text('Version'),
-            subtitle: Text(_version ?? '…'),
+          const _GroupLabel('About'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.system_update_outlined),
+                  title: const Text('Updates'),
+                  subtitle: const Text('Latest APKs from GitHub'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const UpdatesPage(),
+                    ),
+                  ),
+                ),
+                const Divider(indent: 56),
+                ListTile(
+                  leading: const Icon(Icons.info_outline_rounded),
+                  title: const Text('Version'),
+                  subtitle: Text(
+                    _version ?? '…',
+                    style:
+                        AppTypography.mono(
+                          Theme.of(context).textTheme.bodyMedium,
+                        )?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _GroupLabel extends StatelessWidget {
+  const _GroupLabel(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.xs,
+        AppSpacing.xl,
+        AppSpacing.xs,
+        AppSpacing.sm,
+      ),
+      child: Text(
+        label,
+        style: theme.textTheme.labelMedium?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }
